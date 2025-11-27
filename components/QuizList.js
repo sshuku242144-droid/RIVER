@@ -22,19 +22,56 @@ export default function QuizList() {
             setLoading(true);
             setError(null);
             try {
-                const { data, error: sbError } = await supabase
-                    .from("question")
-                    .select("id, question_text, answer, category")
+                // `music` テーブルのカラム名が不確実なため、まずは全カラムを取得して
+                // フォールバックで適切なフィールドを参照する
+                const { data: musicData, error: musicError } = await supabase
+                    .from("music")
+                    .select("*")
                     .order("id", { ascending: true });
 
-                if (sbError) {
-                    setError(sbError.message);
-                    setQuizzes([]);
-                } else if (data) {
-                    setQuizzes(data);
+                if (musicError) throw musicError;
+
+                const { data: personData, error: personError } = await supabase
+                    .from("person")
+                    .select("*");
+
+                if (personError) throw personError;
+
+                // `person` を id でマップし、`music.person_id` で紐付ける
+                const personById = {};
+                if (personData) {
+                    personData.forEach((p) => {
+                        if (p.id == null) return;
+                        personById[p.id] = p;
+                    });
                 }
+
+                const combined = (musicData || []).map((m) => {
+                    // question テキストの候補を列挙してフォールバック
+                    const questionText =
+                        m.question_text ?? m.question ?? m.title ?? m.name ?? "";
+                    const category = m.category ?? m.genre ?? "";
+
+                    // music 側が保持する person の外部キー名をフォールバックで探す
+                    const pid = m.person_id ?? m.personId ?? m.person ?? m.personid ?? null;
+                    const person = pid != null ? personById[pid] : null;
+
+                    // person 側の解答フィールドもフォールバック
+                    const answer =
+                        person?.answer ?? person?.correct_answer ?? person?.response ?? "";
+
+                    return {
+                        id: m.id,
+                        question_text: questionText,
+                        category,
+                        answer,
+                        person,
+                    };
+                });
+
+                setQuizzes(combined);
             } catch (e) {
-                setError(String(e));
+                setError(e?.message ?? String(e));
                 setQuizzes([]);
             } finally {
                 setLoading(false);
@@ -162,6 +199,17 @@ export default function QuizList() {
                                                 正解
                                             </span>
                                         </div>
+
+                                        {/* 解答者情報（存在すれば表示） */}
+                                        {quiz.person ? (
+                                            <div className="mb-2 text-sm text-gray-600 dark:text-gray-400">
+                                                解答者: {quiz.person.name ?? quiz.person.username ?? quiz.person.display_name ?? quiz.person.full_name ?? "匿名"}
+                                                {quiz.person.email ? (
+                                                    <span className="ml-2 text-xs text-gray-500 dark:text-gray-300">({quiz.person.email})</span>
+                                                ) : null}
+                                            </div>
+                                        ) : null}
+
                                         <p className="text-gray-900 dark:text-white font-medium">
                                             {quiz.answer}
                                         </p>
